@@ -21,18 +21,84 @@ The script is plain Python 3 (standard library only, no pip dependencies).
   (the legacy "Clients" pages are not reachable through the API).
   The instance must already be fully configured for NordVPN (certificate, TLS key, credentials, etc.);
   this tool only changes the **Remote** field.
-* An OPNsense user with an API key/secret (System > Access > Users > *API keys*) and **both** privileges:
-  * **VPN: OpenVPN: Instances**: read the clients and save the remotes (`api/openvpn/instances/*`)
-  * **Status: OpenVPN**: apply the change (`api/openvpn/service/*`, the reconfigure step)
+* An OPNsense API user with two privileges (see [OPNsense API user and privileges](#opnsense-api-user-and-privileges)).
+* Docker with the Compose v2 plugin and buildx 0.17 or newer (`docker compose version`, `docker buildx version`).
 
-  If the reconfigure fails, the saved remotes are not active yet. The tool keeps a marker file
-  (`.reconfigure-pending` next to the log file) and retries the reconfigure on every run until it succeeds.
-* Docker with the compose plugin.
+## OPNsense API user and privileges
+
+The tool only needs these two privileges. Use a dedicated user for it, not `root` or an admin account.
+
+| Privilege (as shown in OPNsense) | API paths it unlocks | Used for |
+|---|---|---|
+| **VPN: OpenVPN: Instances** | `api/openvpn/instances/*` | Listing the OpenVPN instances, reading a client, saving the new remotes |
+| **Status: OpenVPN** | `api/openvpn/service/*` | Applying the change (`service/reconfigure`) |
+
+With only the first privilege the remotes are **saved but not applied**, and the log shows
+`HTTP 403 Forbidden on openvpn/service/reconfigure`.
+
+### 1. Create a group (optional, recommended)
+
+With a group you can change the privileges later without editing the user.
+
+1. Go to **System > Access > Groups** and click **+**.
+2. Name it e.g. `nordvpn-sync` and save.
+3. Edit the group again. Under **Assigned Privileges**, click the edit (pencil) icon, tick
+   **VPN: OpenVPN: Instances** and **Status: OpenVPN**, and save.
+   Use the search box in the privilege list to find them quickly.
+
+### 2. Create the API user
+
+1. Go to **System > Access > Users** and click **+**.
+2. Username e.g. `nordvpn-sync`. Tick **Generate a scrambled password** so this account can't log in to the web UI.
+3. Under **Group Memberships**, add the `nordvpn-sync` group.
+   Without a group, assign the two privileges to the user directly under **Effective Privileges**.
+4. Save.
+
+### 3. Create the API key
+
+1. Edit the user and go to the **API keys** section (in some versions it's a key icon in the user list).
+2. Click **+**. Your browser downloads `apikey.txt` with a `key=` and a `secret=` line.
+   **The secret is shown only once.** If you lose it, delete the key and create a new one.
+3. Put both values in `.env` and restrict the file (see [Quick start](#quick-start)):
+   ```
+   OPNSENSE_API_KEY=<key from apikey.txt>
+   OPNSENSE_API_SECRET=<secret from apikey.txt>
+   ```
+   Then delete `apikey.txt`.
+
+### 4. Test the privileges (read-only)
+
+Both commands only read data. Replace the URL with yours, and drop `-k` if OPNsense has a trusted certificate.
+
+```bash
+set -a; . ./.env; set +a     # load key + secret into this shell
+
+# VPN: OpenVPN: Instances -> should list your instances
+curl -sk -u "$OPNSENSE_API_KEY:$OPNSENSE_API_SECRET" https://192.168.1.1/api/openvpn/instances/search
+
+# Status: OpenVPN -> should return JSON with "rows"
+curl -sk -u "$OPNSENSE_API_KEY:$OPNSENSE_API_SECRET" https://192.168.1.1/api/openvpn/service/search_sessions
+```
+
+| Response | Meaning |
+|---|---|
+| JSON with `rows` | Privilege is OK |
+| `{"status":401,"message":"Authentication Failed"}` | Wrong key/secret, or the key or user was deleted or disabled |
+| `{"status":403,"message":"Forbidden"}` | The key works but the user lacks the privilege for that path |
+
+Changes to privileges take effect immediately. No restart of OPNsense or the container is needed.
+
+### If the reconfigure failed earlier
+
+When the reconfigure fails, the saved remotes are not active yet. The tool keeps a marker file
+(`.reconfigure-pending` next to the log file) and retries the reconfigure on every run until it succeeds.
+To apply them straight away, click **Apply** on **VPN > OpenVPN > Instances**.
 
 ## Quick start
 
 ```bash
 cp .env.example .env              # put the API key + secret in here
+chmod 600 .env                    # readable only by the user running docker compose
 mkdir -p logs && sudo chown 1000:1000 logs
 # edit docker-compose.yml: OPNSENSE_URL, UPDATE_TIME, TZ, ...
 docker compose up -d --build
