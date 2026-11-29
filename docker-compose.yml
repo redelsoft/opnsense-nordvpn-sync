@@ -1,0 +1,44 @@
+services:
+  opnsense-nordvpn-sync:
+    build: .
+    image: opnsense-nordvpn-sync:latest
+    container_name: opnsense-nordvpn-sync
+    restart: unless-stopped
+    # Must be able to write to the mounted log directory (see README)
+    user: "1000:1000"
+    environment:
+      # --- OPNsense -----------------------------------------------------------
+      OPNSENSE_URL: "https://192.168.1.1"          # base URL of the OPNsense web UI
+      OPNSENSE_API_KEY: "${OPNSENSE_API_KEY}"       # from .env (System > Access > Users > API keys)
+      OPNSENSE_API_SECRET: "${OPNSENSE_API_SECRET}" # from .env
+      OPNSENSE_VERIFY_SSL: "true"                   # "false" for a self-signed certificate
+      # OPNSENSE_CA_BUNDLE: "/certs/opnsense-ca.pem" # or trust your own CA instead
+      # OPNSENSE_CLIENT_UUIDS: ""                   # comma list; empty = all OpenVPN client instances
+      # OPNSENSE_DESCRIPTION_FILTER: "^NordVPN"     # optional regex on the description
+
+      # --- NordVPN ------------------------------------------------------------
+      NORDVPN_PROTOCOL: "udp"                       # udp | tcp
+      NORDVPN_SERVER_GROUP: "legacy_standard"       # "none" = no group filter (e.g. include P2P)
+      MAX_SERVERS: "5"                              # 1..5
+      # REMOTE_PORT: "1194"                         # append :port to each host (1194 udp / 443 tcp)
+
+      # --- Schedule -----------------------------------------------------------
+      UPDATE_TIME: "04:00"                          # 24h HH:MM, multiple allowed: "04:00,16:00"
+      TZ: "Europe/Amsterdam"
+      RUN_ON_STARTUP: "true"
+      DRY_RUN: "false"
+
+      # --- Logging ------------------------------------------------------------
+      LOG_FILE: "/logs/opnsense-nordvpn-sync.log"   # "none" disables the log file
+      LOG_LEVEL: "INFO"                             # file: DEBUG | INFO | WARNING | ERROR | CRITICAL
+      CONSOLE_LOG_LEVEL: "INFO"                     # docker logs output level
+      LOG_MAX_SIZE: "100MB"                         # rotate when the file reaches this size
+      LOG_BACKUP_COUNT: "9"                         # .log + .log.1 ... .log.9 = 10 files
+    volumes:
+      - ./logs:/logs
+      # - ./certs:/certs:ro
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
